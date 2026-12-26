@@ -1,3 +1,4 @@
+<!-- File: index.html -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -15,7 +16,7 @@
       <div class="logo-dot"></div>
       <div>
         <h1>IITA Campus Guide</h1>
-        <p class="subtitle">Map, Compass &amp; Live Locator</p>
+        <p class="subtitle">Map, Compass &amp; Private Pin Share</p>
       </div>
     </div>
     <button id="toggleLiveBtn" class="btn-live-pill" aria-label="Toggle live location">
@@ -58,21 +59,21 @@
 
     <!-- Floating Action Buttons -->
     <div class="fab-stack">
-      <button id="openPeopleBtn" class="fab" title="Find someone online">👥</button>
+      <button id="openPeopleBtn" class="fab" title="Find someone by code or name">🔎</button>
       <button id="recenterBtn" class="fab" title="Center on campus">⌖</button>
     </div>
   </main>
 
-  <!-- Live People & Mini-Chat Sheet -->
+  <!-- Private Share & Find Sheet -->
   <div id="peopleSheet" class="sheet hidden">
     <div class="sheet-header">
-      <h2>Online on Campus</h2>
+      <h2>Private Pin &amp; Meet</h2>
       <button id="closePeopleBtn" class="icon-btn-dark">✕</button>
     </div>
 
     <div class="share-controls">
       <input id="myNameInput" type="text" placeholder="Your name (e.g., Tunde - Media)" maxlength="32" />
-      <input id="myNoteInput" type="text" placeholder="Quick note (e.g., Near Cafeteria)" maxlength="80" />
+      <input id="myNoteInput" type="text" placeholder="Quick note (e.g., Waiting by reception)" maxlength="80" />
       <div class="share-row">
         <select id="expirySelect">
           <option value="30">Share for 30 min</option>
@@ -81,9 +82,23 @@
         </select>
         <button id="confirmShareBtn" class="btn-orange">Start Sharing</button>
       </div>
+      <div id="shareResultBox" class="person-card hidden">
+        <div>
+          <strong>Share Code: <span id="myShareCode">--</span></strong>
+          <div id="myShareLinkText" class="person-meta"></div>
+        </div>
+        <button id="copyShareLinkBtn" class="btn-green" style="padding:6px 10px;font-size:0.78rem;">Copy Link</button>
+      </div>
     </div>
 
-    <div id="peopleList" class="people-list"></div>
+    <div class="share-controls" style="border-top:1px solid var(--border);padding-top:10px;">
+      <label class="person-meta" for="findCodeInput"><b>Find a specific person</b> (enter their code or name)</label>
+      <div class="share-row">
+        <input id="findCodeInput" type="text" placeholder="Code (e.g., K7M2P9) or name" maxlength="40" />
+        <button id="findPersonBtn" class="btn-green">Find &amp; Guide</button>
+      </div>
+      <div id="foundPersonStatus" class="person-meta"></div>
+    </div>
 
     <div class="chat-box">
       <div class="quick-pings">

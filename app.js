@@ -1,270 +1,169 @@
-(() => {
+// File: live.js
+window.LiveService = (() => {
   const cfg = window.APP_CONFIG;
-  const map = L.map("map", { zoomControl: false }).setView(cfg.campusCenter, cfg.defaultZoom);
+  const sessionId = localStorage.getItem("iita_session_id") || `u_${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem("iita_session_id", sessionId);
 
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap"
-  }).addTo(map);
+  let db = null;
+  let activeCode = null;
+  let activePinCb = null;
+  let activePinRef = null;
+  let chatRef = null;
+  let onMessagesCb = () => {};
 
-  let places = [];
-  let userPos = null;
-  let deviceHeading = null;
-  let target = null; // { name, lat, lng }
-  let routeLine = null;
-  let myMarker = null;
-  let targetMarker = null;
-  let liveMarkers = {};
-  let watchId = null;
-  let isSharing = false;
+  const mockPins = {};
+  const mockChats = {};
 
-  const $ = (id) => document.getElementById(id);
-
-  // Load landmarks
-  fetch("data/places.json")
-    .then((r) => r.json())
-    .then((data) => {
-      places = data;
-      const dl = $("placesList");
-      places.forEach((p) => {
-        const opt = document.createElement("option");
-        opt.value = p.name;
-        dl.appendChild(opt);
-
-        L.circleMarker([p.lat, p.lng], {
-          radius: 7,
-          color: cfg.colors.green,
-          fillColor: "#fff",
-          fillOpacity: 1,
-          weight: 2.5
-        })
-          .addTo(map)
-          .bindPopup(`<b>${p.name}</b><br><small>${p.hint || ""}</small><br><button onclick="window._guideTo('${p.id}')" style="margin-top:6px;padding:4px 8px;background:#0F4C2A;color:#fff;border:none;border-radius:6px;cursor:pointer;">Guide here</button>`);
-      });
-    });
-
-  window._guideTo = (id) => {
-    const p = places.find((x) => x.id === id);
-    if (p) {
-      $("toInput").value = p.name;
-      setTarget(p);
-      map.closePopup();
+  function generateCode() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let code = "";
+    for (let i = 0; i < 6; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
     }
-  };
-
-  function distanceMeters(a, b) {
-    const R = 6371000;
-    const toRad = (d) => (d * Math.PI) / 180;
-    const dLat = toRad(b.lat - a.lat);
-    const dLng = toRad(b.lng - a.lng);
-    const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-    return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+    return code;
   }
 
-  function bearingDeg(a, b) {
-    const toRad = (d) => (d * Math.PI) / 180;
-    const toDeg = (r) => (r * 180) / Math.PI;
-    const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
-    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
-    return (toDeg(Math.atan2(y, x)) + 360) % 360;
-  }
-
-  function getStartPoint() {
-    const typed = $("fromInput").value.trim().toLowerCase();
-    const match = places.find((p) => p.name.toLowerCase() === typed);
-    if (match) return { lat: match.lat, lng: match.lng };
-    if (userPos) return userPos;
-    return { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
-  }
-
-  function setTarget(dest) {
-    target = dest;
-    const start = getStartPoint();
-    if (routeLine) map.removeLayer(routeLine);
-    if (targetMarker) map.removeLayer(targetMarker);
-
-    targetMarker = L.circleMarker([dest.lat, dest.lng], {
-      radius: 9,
-      color: "#fff",
-      fillColor: cfg.colors.orange,
-      fillOpacity: 1,
-      weight: 2.5
-    }).addTo(map);
-
-    routeLine = L.polyline([[start.lat, start.lng], [dest.lat, dest.lng]], {
-      color: cfg.colors.orange,
-      weight: 4,
-      dashArray: "8, 8"
-    }).addTo(map);
-
-    map.fitBounds(routeLine.getBounds(), { padding: [50, 50] });
-    $("compassHud").classList.remove("hidden");
-    updateHud();
-  }
-
-  function updateHud() {
-    if (!target) return;
-    const start = getStartPoint();
-    const dist = distanceMeters(start, target);
-    const brg = bearingDeg(start, target);
-    const arrowAngle = deviceHeading !== null ? brg - deviceHeading : brg;
-
-    $("hudDestName").textContent = target.name;
-    $("hudDistance").textContent = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
-    $("hudBearing").textContent = `Bearing ${Math.round(brg)}°`;
-    $("compassArrow").style.transform = `rotate(${arrowAngle}deg)`;
-  }
-
-  // Search Guide button
-  $("goBtn").addEventListener("click", () => {
-    const q = $("toInput").value.trim().toLowerCase();
-    const found = places.find((p) => p.name.toLowerCase().includes(q));
-    if (found) setTarget(found);
-  });
-
-  $("clearRouteBtn").addEventListener("click", () => {
-    target = null;
-    if (routeLine) map.removeLayer(routeLine);
-    if (targetMarker) map.removeLayer(targetMarker);
-    $("compassHud").classList.add("hidden");
-  });
-
-  $("recenterBtn").addEventListener("click", () => map.setView(cfg.campusCenter, cfg.defaultZoom));
-
-  // GPS
-  function locateOnce(cb) {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      if (!myMarker) {
-        myMarker = L.circleMarker([userPos.lat, userPos.lng], {
-          radius: 8, color: "#fff", fillColor: "#2563EB", fillOpacity: 1, weight: 2
-        }).addTo(map);
-      } else {
-        myMarker.setLatLng([userPos.lat, userPos.lng]);
-      }
-      if (cb) cb(userPos);
-      updateHud();
-    });
-  }
-
-  $("useGpsBtn").addEventListener("click", () => {
-    locateOnce((pos) => {
-      $("fromInput").value = "My GPS Location";
-      map.setView([pos.lat, pos.lng], 16);
-    });
-  });
-
-  // Phone compass heading
-  window.addEventListener("deviceorientation", (e) => {
-    if (typeof e.webkitCompassHeading === "number") {
-      deviceHeading = e.webkitCompassHeading;
-      updateHud();
-    } else if (typeof e.alpha === "number") {
-      deviceHeading = 360 - e.alpha;
-      updateHud();
+  function init() {
+    if (cfg.useFirebase && window.firebase && cfg.firebase.databaseURL) {
+      if (!firebase.apps.length) firebase.initializeApp(cfg.firebase);
+      db = firebase.database();
     }
-  });
+  }
 
-  // People Sheet & Live Sync
-  const openSheet = () => $("peopleSheet").classList.remove("hidden");
-  const closeSheet = () => $("peopleSheet").classList.add("hidden");
-  $("openPeopleBtn").addEventListener("click", openSheet);
-  $("toggleLiveBtn").addEventListener("click", openSheet);
-  $("closePeopleBtn").addEventListener("click", closeSheet);
+  function startOrUpdateShare({ code, name, note, lat, lng, minutes }) {
+    const shareCode = (code || generateCode()).trim().toUpperCase();
+    const payload = {
+      code: shareCode,
+      ownerSession: sessionId,
+      name: (name || "Visitor").trim(),
+      note: (note || "").trim(),
+      lat,
+      lng,
+      expiresAt: Date.now() + minutes * 60000,
+      updatedAt: Date.now()
+    };
 
-  $("confirmShareBtn").addEventListener("click", () => {
-    if (isSharing) {
-      isSharing = false;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      LiveService.stopSharing();
-      $("confirmShareBtn").textContent = "Start Sharing";
-      $("toggleLiveBtn").classList.remove("active");
-      $("liveBtnLabel").textContent = "Share Location";
+    if (db) {
+      db.ref(`shared_pins/${shareCode}`).set(payload);
+    } else {
+      mockPins[shareCode] = payload;
+      if (activeCode === shareCode && activePinCb) activePinCb(payload);
+    }
+    return shareCode;
+  }
+
+  function stopShare(code) {
+    if (!code) return;
+    const upper = code.trim().toUpperCase();
+    if (db) {
+      db.ref(`shared_pins/${upper}`).remove();
+    } else {
+      delete mockPins[upper];
+      if (activeCode === upper && activePinCb) activePinCb(null);
+    }
+  }
+
+  function watchPinByCode(code, cb) {
+    if (activePinRef) {
+      activePinRef.off();
+      activePinRef = null;
+    }
+    activeCode = code ? code.trim().toUpperCase() : null;
+    activePinCb = cb;
+
+    if (!activeCode) {
+      if (cb) cb(null);
       return;
     }
 
-    const name = $("myNameInput").value.trim() || "Visitor";
-    const note = $("myNoteInput").value.trim();
-    const minutes = parseInt($("expirySelect").value, 10);
-
-    isSharing = true;
-    $("confirmShareBtn").textContent = "Stop Sharing";
-    $("toggleLiveBtn").classList.add("active");
-    $("liveBtnLabel").textContent = "Live ON";
-
-    const pushLoc = (pos) => {
-      LiveService.updateMyLocation({ name, note, lat: pos.lat, lng: pos.lng, minutes });
-    };
-
-    locateOnce((pos) => pushLoc(pos));
-    if (navigator.geolocation) {
-      watchId = navigator.geolocation.watchPosition(
-        (p) => {
-          userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
-          pushLoc(userPos);
-          updateHud();
-        },
-        null,
-        { enableHighAccuracy: true, maximumAge: 5000 }
-      );
-    } else {
-      pushLoc({ lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] });
-    }
-  });
-
-  LiveService.onUsers((users) => {
-    const list = $("peopleList");
-    list.innerHTML = "";
-    Object.values(liveMarkers).forEach((m) => map.removeLayer(m));
-    liveMarkers = {};
-
-    users.forEach((u) => {
-      const m = L.circleMarker([u.lat, u.lng], {
-        radius: 8, color: "#fff", fillColor: cfg.colors.orange, fillOpacity: 1, weight: 2
-      }).addTo(map).bindPopup(`<b>${u.name}</b><br>${u.note || ""}`);
-      liveMarkers[u.sessionId] = m;
-
-      const card = document.createElement("div");
-      card.className = "person-card";
-      card.innerHTML = `
-        <div>
-          <strong>${u.name}</strong>
-          <div class="person-meta">${u.note || "Sharing live location"}</div>
-        </div>
-        <button class="btn-green" style="padding:5px 10px;font-size:0.78rem;">Guide</button>
-      `;
-      card.querySelector("button").addEventListener("click", () => {
-        setTarget({ name: u.name, lat: u.lat, lng: u.lng });
-        closeSheet();
+    if (db) {
+      activePinRef = db.ref(`shared_pins/${activeCode}`);
+      activePinRef.on("value", (snap) => {
+        const val = snap.val();
+        if (!val || val.expiresAt <= Date.now()) {
+          cb(null);
+        } else {
+          cb(val);
+        }
       });
-      list.appendChild(card);
-    });
-  });
-
-  LiveService.onMessages((msgs) => {
-    const box = $("chatMessages");
-    box.innerHTML = msgs.map((m) => `<div><b>${m.from}:</b> ${m.text}</div>`).join("");
-    box.scrollTop = box.scrollHeight;
-  });
-
-  document.querySelectorAll(".chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      LiveService.sendMessage($("myNameInput").value.trim() || "Visitor", btn.dataset.msg);
-    });
-  });
-
-  $("chatForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = $("chatInput").value.trim();
-    if (!text) return;
-    LiveService.sendMessage($("myNameInput").value.trim() || "Visitor", text);
-    $("chatInput").value = "";
-  });
-
-  LiveService.init();
-
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    } else {
+      const val = mockPins[activeCode];
+      cb(val && val.expiresAt > Date.now() ? val : null);
+    }
   }
+
+  function findPinOnceByCodeOrName(query, cb) {
+    const q = (query || "").trim().toLowerCase();
+    if (!q) return cb(null);
+
+    const upper = q.toUpperCase();
+    if (db) {
+      db.ref(`shared_pins/${upper}`).once("value", (snap) => {
+        const direct = snap.val();
+        if (direct && direct.expiresAt > Date.now()) {
+          return cb(direct);
+        }
+        db.ref("shared_pins").once("value", (allSnap) => {
+          const now = Date.now();
+          const all = Object.values(allSnap.val() || {});
+          const matched = all.find(
+            (p) => p && p.expiresAt > now && (p.code || "").toLowerCase() === q || (p.name || "").toLowerCase() === q
+          ) || all.find(
+            (p) => p && p.expiresAt > now && (p.name || "").toLowerCase().includes(q)
+          );
+          cb(matched || null);
+        });
+      });
+    } else {
+      const now = Date.now();
+      const all = Object.values(mockPins);
+      const matched = all.find(
+        (p) => p && p.expiresAt > now && ((p.code || "").toLowerCase() === q || (p.name || "").toLowerCase().includes(q))
+      );
+      cb(matched || null);
+    }
+  }
+
+  function bindChatRoom(code) {
+    if (chatRef) {
+      chatRef.off();
+      chatRef = null;
+    }
+    const room = (code || "GENERAL").trim().toUpperCase();
+    if (db) {
+      chatRef = db.ref(`pings/${room}`).limitToLast(30);
+      chatRef.on("value", (snap) => {
+        const data = snap.val() || {};
+        onMessagesCb(Object.values(data).sort((a, b) => a.ts - b.ts));
+      });
+    } else {
+      onMessagesCb(mockChats[room] || []);
+    }
+  }
+
+  function sendMessage(code, from, text) {
+    const room = (code || "GENERAL").trim().toUpperCase();
+    const msg = { from: from || "Visitor", text, ts: Date.now() };
+    if (db) {
+      db.ref(`pings/${room}`).push(msg);
+    } else {
+      mockChats[room] = mockChats[room] || [];
+      mockChats[room].push(msg);
+      if (activeCode === room || room === "GENERAL") {
+        onMessagesCb([...mockChats[room]]);
+      }
+    }
+  }
+
+  return {
+    sessionId,
+    init,
+    startOrUpdateShare,
+    stopShare,
+    watchPinByCode,
+    findPinOnceByCodeOrName,
+    bindChatRoom,
+    onMessages: (cb) => { onMessagesCb = cb; },
+    sendMessage
+  };
 })();

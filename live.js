@@ -1,92 +1,319 @@
-window.LiveService = (() => {
+// File: app.js
+(() => {
   const cfg = window.APP_CONFIG;
-  const sessionId = localStorage.getItem("iita_session_id") || `u_${Math.random().toString(36).slice(2, 10)}`;
-  localStorage.setItem("iita_session_id", sessionId);
+  const map = L.map("map", { zoomControl: false }).setView(cfg.campusCenter, cfg.defaultZoom);
 
-  let db = null;
-  let onUsersCb = () => {};
-  let onMessagesCb = () => {};
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap"
+  }).addTo(map);
 
-  const mockUsers = {
-    demo_tunde: {
-      sessionId: "demo_tunde",
-      name: "Tunde (Demo Staff)",
-      note: "By the Main Reception",
-      lat: 7.4985,
-      lng: 3.9031,
-      expiresAt: Date.now() + 3600000
+  let places = [];
+  let userPos = null;
+  let deviceHeading = null;
+  let target = null; // { name, lat, lng }
+  let routeLine = null;
+  let myMarker = null;
+  let targetMarker = null;
+  let trackedMarker = null;
+  let activeTrackedCode = null;
+  let myShareCode = null;
+  let watchId = null;
+  let isSharing = false;
+
+  const $ = (id) => document.getElementById(id);
+
+  fetch("data/places.json")
+    .then((r) => r.json())
+    .then((data) => {
+      places = data;
+      const dl = $("placesList");
+      places.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.name;
+        dl.appendChild(opt);
+
+        L.circleMarker([p.lat, p.lng], {
+          radius: 7,
+          color: cfg.colors.green,
+          fillColor: "#fff",
+          fillOpacity: 1,
+          weight: 2.5
+        })
+          .addTo(map)
+          .bindPopup(`<b>${p.name}</b><br><small>${p.hint || ""}</small><br><button onclick="window._guideTo('${p.id}')" style="margin-top:6px;padding:4px 8px;background:#0F4C2A;color:#fff;border:none;border-radius:6px;cursor:pointer;">Guide here</button>`);
+      });
+    });
+
+  window._guideTo = (id) => {
+    const p = places.find((x) => x.id === id);
+    if (p) {
+      $("toInput").value = p.name;
+      setTarget(p);
+      map.closePopup();
     }
   };
-  const mockMessages = [
-    { from: "Tunde (Demo Staff)", text: "Hi! I'm near the Reception if you need directions.", ts: Date.now() }
-  ];
 
-  function init() {
-    if (cfg.useFirebase && window.firebase && cfg.firebase.databaseURL) {
-      if (!firebase.apps.length) firebase.initializeApp(cfg.firebase);
-      db = firebase.database();
-
-      db.ref("live_users").on("value", (snap) => {
-        const now = Date.now();
-        const data = snap.val() || {};
-        const active = Object.values(data).filter((u) => u && u.expiresAt > now);
-        onUsersCb(active);
-      });
-
-      db.ref("pings").limitToLast(30).on("value", (snap) => {
-        const data = snap.val() || {};
-        onMessagesCb(Object.values(data).sort((a, b) => a.ts - b.ts));
-      });
-    } else {
-      onUsersCb(Object.values(mockUsers));
-      onMessagesCb(mockMessages);
-    }
+  function distanceMeters(a, b) {
+    const R = 6371000;
+    const toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(b.lat - a.lat);
+    const dLng = toRad(b.lng - a.lng);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
   }
 
-  function updateMyLocation({ name, note, lat, lng, minutes }) {
-    const payload = {
-      sessionId,
-      name: name || "Visitor",
-      note: note || "",
-      lat,
-      lng,
-      expiresAt: Date.now() + minutes * 60000,
-      updatedAt: Date.now()
+  function bearingDeg(a, b) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const toDeg = (r) => (r * 180) / Math.PI;
+    const y = Math.sin(toRad(b.lng - a.lng)) * Math.cos(toRad(b.lat));
+    const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lng - a.lng));
+    return (toDeg(Math.atan2(y, x)) + 360) % 360;
+  }
+
+  function getStartPoint() {
+    const typed = $("fromInput").value.trim().toLowerCase();
+    const match = places.find((p) => p.name.toLowerCase() === typed);
+    if (match) return { lat: match.lat, lng: match.lng };
+    if (userPos) return userPos;
+    return { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
+  }
+
+  function setTarget(dest, autoFit = true) {
+    target = dest;
+    const start = getStartPoint();
+    if (routeLine) map.removeLayer(routeLine);
+    if (targetMarker) map.removeLayer(targetMarker);
+
+    targetMarker = L.circleMarker([dest.lat, dest.lng], {
+      radius: 9,
+      color: "#fff",
+      fillColor: cfg.colors.orange,
+      fillOpacity: 1,
+      weight: 2.5
+    }).addTo(map);
+
+    routeLine = L.polyline([[start.lat, start.lng], [dest.lat, dest.lng]], {
+      color: cfg.colors.orange,
+      weight: 4,
+      dashArray: "8, 8"
+    }).addTo(map);
+
+    if (autoFit) {
+      map.fitBounds(routeLine.getBounds(), { padding: [50, 50] });
+    }
+    $("compassHud").classList.remove("hidden");
+    updateHud();
+  }
+
+  function updateHud() {
+    if (!target) return;
+    const start = getStartPoint();
+    const dist = distanceMeters(start, target);
+    const brg = bearingDeg(start, target);
+    const arrowAngle = deviceHeading !== null ? brg - deviceHeading : brg;
+
+    $("hudDestName").textContent = target.name;
+    $("hudDistance").textContent = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${Math.round(dist)} m`;
+    $("hudBearing").textContent = `Bearing ${Math.round(brg)}°`;
+    $("compassArrow").style.transform = `rotate(${arrowAngle}deg)`;
+  }
+
+  $("goBtn").addEventListener("click", () => {
+    const q = $("toInput").value.trim().toLowerCase();
+    const found = places.find((p) => p.name.toLowerCase().includes(q));
+    if (found) setTarget(found);
+  });
+
+  $("clearRouteBtn").addEventListener("click", () => {
+    target = null;
+    if (routeLine) map.removeLayer(routeLine);
+    if (targetMarker) map.removeLayer(targetMarker);
+    $("compassHud").classList.add("hidden");
+  });
+
+  $("recenterBtn").addEventListener("click", () => map.setView(cfg.campusCenter, cfg.defaultZoom));
+
+  function locateOnce(cb) {
+    if (!navigator.geolocation) return cb && cb({ lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] });
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        if (!myMarker) {
+          myMarker = L.circleMarker([userPos.lat, userPos.lng], {
+            radius: 8, color: "#fff", fillColor: "#2563EB", fillOpacity: 1, weight: 2
+          }).addTo(map);
+        } else {
+          myMarker.setLatLng([userPos.lat, userPos.lng]);
+        }
+        if (cb) cb(userPos);
+        updateHud();
+      },
+      () => cb && cb({ lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] })
+    );
+  }
+
+  $("useGpsBtn").addEventListener("click", () => {
+    locateOnce((pos) => {
+      $("fromInput").value = "My GPS Location";
+      map.setView([pos.lat, pos.lng], 16);
+    });
+  });
+
+  window.addEventListener("deviceorientation", (e) => {
+    if (typeof e.webkitCompassHeading === "number") {
+      deviceHeading = e.webkitCompassHeading;
+      updateHud();
+    } else if (typeof e.alpha === "number") {
+      deviceHeading = 360 - e.alpha;
+      updateHud();
+    }
+  });
+
+  const openSheet = () => $("peopleSheet").classList.remove("hidden");
+  const closeSheet = () => $("peopleSheet").classList.add("hidden");
+  $("openPeopleBtn").addEventListener("click", openSheet);
+  $("toggleLiveBtn").addEventListener("click", openSheet);
+  $("closePeopleBtn").addEventListener("click", closeSheet);
+
+  function buildShareUrl(code) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("meet", code);
+    return url.toString();
+  }
+
+  $("confirmShareBtn").addEventListener("click", () => {
+    if (isSharing) {
+      isSharing = false;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      LiveService.stopShare(myShareCode);
+      myShareCode = null;
+      $("confirmShareBtn").textContent = "Start Sharing";
+      $("toggleLiveBtn").classList.remove("active");
+      $("liveBtnLabel").textContent = "Share Location";
+      $("shareResultBox").classList.add("hidden");
+      return;
+    }
+
+    const name = $("myNameInput").value.trim() || "Visitor";
+    const note = $("myNoteInput").value.trim();
+    const minutes = parseInt($("expirySelect").value, 10);
+
+    isSharing = true;
+    $("confirmShareBtn").textContent = "Stop Sharing";
+    $("toggleLiveBtn").classList.add("active");
+    $("liveBtnLabel").textContent = "Live ON";
+
+    const pushLoc = (pos) => {
+      myShareCode = LiveService.startOrUpdateShare({
+        code: myShareCode,
+        name,
+        note,
+        lat: pos.lat,
+        lng: pos.lng,
+        minutes
+      });
+      $("myShareCode").textContent = myShareCode;
+      $("myShareLinkText").textContent = buildShareUrl(myShareCode);
+      $("shareResultBox").classList.remove("hidden");
+      LiveService.bindChatRoom(myShareCode);
     };
-    if (db) {
-      db.ref(`live_users/${sessionId}`).set(payload);
-    } else {
-      mockUsers[sessionId] = payload;
-      onUsersCb(Object.values(mockUsers));
+
+    locateOnce((pos) => pushLoc(pos));
+    if (navigator.geolocation) {
+      watchId = navigator.geolocation.watchPosition(
+        (p) => {
+          userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+          pushLoc(userPos);
+          updateHud();
+        },
+        null,
+        { enableHighAccuracy: true, maximumAge: 5000 }
+      );
     }
+  });
+
+  $("copyShareLinkBtn").addEventListener("click", () => {
+    if (!myShareCode) return;
+    navigator.clipboard?.writeText(buildShareUrl(myShareCode));
+    $("copyShareLinkBtn").textContent = "Copied!";
+    setTimeout(() => { $("copyShareLinkBtn").textContent = "Copy Link"; }, 1500);
+  });
+
+  function subscribeToSharedPin(code) {
+    activeTrackedCode = code.trim().toUpperCase();
+    LiveService.bindChatRoom(activeTrackedCode);
+    LiveService.watchPinByCode(activeTrackedCode, (pin) => {
+      if (trackedMarker) {
+        map.removeLayer(trackedMarker);
+        trackedMarker = null;
+      }
+      if (!pin) {
+        $("foundPersonStatus").textContent = "No active shared pin found for that code or name.";
+        return;
+      }
+      $("foundPersonStatus").textContent = `Found ${pin.name}${pin.note ? ` — "${pin.note}"` : ""}`;
+      trackedMarker = L.circleMarker([pin.lat, pin.lng], {
+        radius: 9,
+        color: "#fff",
+        fillColor: cfg.colors.orange,
+        fillOpacity: 1,
+        weight: 2.5
+      }).addTo(map).bindPopup(`<b>${pin.name}</b><br>${pin.note || "Shared pin"}`);
+
+      setTarget({ name: `${pin.name} (Shared Pin)`, lat: pin.lat, lng: pin.lng }, false);
+      map.setView([pin.lat, pin.lng], 15);
+    });
   }
 
-  function stopSharing() {
-    if (db) {
-      db.ref(`live_users/${sessionId}`).remove();
-    } else {
-      delete mockUsers[sessionId];
-      onUsersCb(Object.values(mockUsers));
-    }
+  $("findPersonBtn").addEventListener("click", () => {
+    const query = $("findCodeInput").value.trim();
+    if (!query) return;
+    $("foundPersonStatus").textContent = "Searching...";
+    LiveService.findPinOnceByCodeOrName(query, (pin) => {
+      if (!pin) {
+        $("foundPersonStatus").textContent = "No active shared pin matched that code or name.";
+        return;
+      }
+      $("findCodeInput").value = pin.code;
+      subscribeToSharedPin(pin.code);
+      closeSheet();
+    });
+  });
+
+  LiveService.onMessages((msgs) => {
+    const box = $("chatMessages");
+    box.innerHTML = msgs.map((m) => `<div><b>${m.from}:</b> ${m.text}</div>`).join("");
+    box.scrollTop = box.scrollHeight;
+  });
+
+  document.querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const room = activeTrackedCode || myShareCode || "GENERAL";
+      LiveService.sendMessage($("myNameInput").value.trim() || "Visitor", btn.dataset.msg);
+      LiveService.bindChatRoom(room);
+    });
+  });
+
+  $("chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("chatInput").value.trim();
+    if (!text) return;
+    const room = activeTrackedCode || myShareCode || "GENERAL";
+    LiveService.sendMessage($("myNameInput").value.trim() || "Visitor", text);
+    LiveService.bindChatRoom(room);
+    $("chatInput").value = "";
+  });
+
+  LiveService.init();
+
+  const urlCode = new URLSearchParams(window.location.search).get("meet");
+  if (urlCode) {
+    $("findCodeInput").value = urlCode.toUpperCase();
+    subscribeToSharedPin(urlCode);
   }
 
-  function sendMessage(from, text) {
-    const msg = { from: from || "Visitor", text, ts: Date.now() };
-    if (db) {
-      db.ref("pings").push(msg);
-    } else {
-      mockMessages.push(msg);
-      onMessagesCb([...mockMessages]);
-    }
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
   }
-
-  return {
-    sessionId,
-    init,
-    onUsers: (cb) => { onUsersCb = cb; },
-    onMessages: (cb) => { onMessagesCb = cb; },
-    updateMyLocation,
-    stopSharing,
-    sendMessage
-  };
 })();
