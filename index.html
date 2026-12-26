@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F4C2A" />
+  <title>IITA Campus Guide</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>IITA Campus Guide</h1>
+        <p class="subtitle">Map, Compass &amp; Live Locator</p>
+      </div>
+    </div>
+    <button id="toggleLiveBtn" class="btn-live-pill" aria-label="Toggle live location">
+      <span class="pulse-dot"></span>
+      <span id="liveBtnLabel">Share Location</span>
+    </button>
+  </header>
+
+  <section class="search-panel">
+    <div class="input-row">
+      <span class="pin-dot start-dot"></span>
+      <input id="fromInput" type="text" placeholder="Current location (GPS or landmark)" list="placesList" autocomplete="off" />
+      <button id="useGpsBtn" class="icon-btn" title="Use my GPS">GPS</button>
+    </div>
+    <div class="input-row">
+      <span class="pin-dot end-dot"></span>
+      <input id="toInput" type="text" placeholder="Where are you going?" list="placesList" autocomplete="off" />
+      <button id="goBtn" class="btn-go">Guide</button>
+    </div>
+    <datalist id="placesList"></datalist>
+  </section>
+
+  <main class="map-wrap">
+    <div id="map"></div>
+
+    <!-- Compass Guidance HUD -->
+    <div id="compassHud" class="compass-hud hidden">
+      <div class="compass-circle">
+        <div id="compassArrow" class="compass-arrow">▲</div>
+      </div>
+      <div class="hud-info">
+        <div id="hudDestName" class="hud-title">Destination</div>
+        <div class="hud-meta">
+          <span id="hudDistance">-- m</span>
+          <span id="hudBearing">Heading --°</span>
+        </div>
+      </div>
+      <button id="clearRouteBtn" class="hud-close" title="Stop guiding">✕</button>
+    </div>
+
+    <!-- Floating Action Buttons -->
+    <div class="fab-stack">
+      <button id="openPeopleBtn" class="fab" title="Find someone online">👥</button>
+      <button id="recenterBtn" class="fab" title="Center on campus">⌖</button>
+    </div>
+  </main>
+
+  <!-- Live People & Mini-Chat Sheet -->
+  <div id="peopleSheet" class="sheet hidden">
+    <div class="sheet-header">
+      <h2>Online on Campus</h2>
+      <button id="closePeopleBtn" class="icon-btn-dark">✕</button>
+    </div>
+
+    <div class="share-controls">
+      <input id="myNameInput" type="text" placeholder="Your name (e.g., Tunde - Media)" maxlength="32" />
+      <input id="myNoteInput" type="text" placeholder="Quick note (e.g., Near Cafeteria)" maxlength="80" />
+      <div class="share-row">
+        <select id="expirySelect">
+          <option value="30">Share for 30 min</option>
+          <option value="120" selected>Share for 2 hours</option>
+          <option value="480">Share for 8 hours</option>
+        </select>
+        <button id="confirmShareBtn" class="btn-orange">Start Sharing</button>
+      </div>
+    </div>
+
+    <div id="peopleList" class="people-list"></div>
+
+    <div class="chat-box">
+      <div class="quick-pings">
+        <button class="chip" data-msg="Hi, I'm over here!">Hi, I'm over here!</button>
+        <button class="chip" data-msg="On my way to you">On my way</button>
+        <button class="chip" data-msg="By the Main Gate">By Main Gate</button>
+      </div>
+      <div id="chatMessages" class="chat-messages"></div>
+      <form id="chatForm" class="chat-form">
+        <input id="chatInput" type="text" placeholder="Send a quick note..." maxlength="140" />
+        <button type="submit" class="btn-green">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
+  <script src="config.js"></script>
+  <script src="live.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
