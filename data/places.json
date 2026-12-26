@@ -1,0 +1,47 @@
+[
+  {
+    "id": "main-gate",
+    "name": "Main Gate (Oyo Road Entrance)",
+    "category": "gate",
+    "lat": 7.4962,
+    "lng": 3.9076,
+    "hint": "Primary entrance along Oyo Road, Idi-Ose.",
+    "hours": "24/7"
+  },
+  {
+    "id": "reception",
+    "name": "Main Reception / Admin Block",
+    "category": "admin",
+    "lat": 7.4988,
+    "lng": 3.9035,
+    "hint": "Check in here for visitor badges and directions.",
+    "hours": "Mon–Fri, 8:00 AM – 4:30 PM"
+  },
+  {
+    "id": "conference-center",
+    "name": "Conference Center / Auditorium",
+    "category": "hall",
+    "lat": 7.4979,
+    "lng": 3.9008,
+    "hint": "Main venue for seminars, training, and events.",
+    "hours": "Event schedule"
+  },
+  {
+    "id": "guesthouse",
+    "name": "International House / Guesthouse",
+    "category": "guesthouse",
+    "lat": 7.4955,
+    "lng": 3.8995,
+    "hint": "Visitor accommodation and lounge area.",
+    "hours": "24/7"
+  },
+  {
+    "id": "cafeteria",
+    "name": "Cafeteria / Dining Area",
+    "category": "food",
+    "lat": 7.4970,
+    "lng": 3.9018,
+    "hint": "Meals and refreshments near the central hub.",
+    "hours": "7:00 AM – 6:00 PM"
+  }
+]
