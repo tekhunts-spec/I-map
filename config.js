@@ -1,3 +1,4 @@
+// File: config.js
 window.APP_CONFIG = {
   appName: "IITA Campus Guide",
   campusCenter: [7.4962, 3.9076], // IITA Ibadan approx. center
@@ -6,15 +7,14 @@ window.APP_CONFIG = {
     green: "#0F4C2A",
     orange: "#F26522"
   },
-  // Flip to true after adding your Firebase config below
-  useFirebase: false,
+  useFirebase: true,
   firebase: {
-    apiKey: "YOUR_API_KEY",
-    authDomain: "YOUR_PROJECT.firebaseapp.com",
-    databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
-    projectId: "YOUR_PROJECT_ID",
-    storageBucket: "YOUR_PROJECT.appspot.com",
-    messagingSenderId: "YOUR_SENDER_ID",
-    appId: "YOUR_APP_ID"
+    apiKey: "AIzaSyBMvBBaN2iM8FycVcoEIqa0yeOc1IDrTxE",
+    authDomain: "i-map-cded5.firebaseapp.com",
+    databaseURL: "https://i-map-cded5-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "i-map-cded5",
+    storageBucket: "i-map-cded5.firebasestorage.app",
+    messagingSenderId: "662860961699",
+    appId: "1:662860961699:web:71b05b859ba86a859fac16"
   }
 };
