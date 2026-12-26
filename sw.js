@@ -1,10 +1,38 @@
-const CACHE = "iita-map-v1";
-const ASSETS = ["./", "./index.html", "./styles.css", "./config.js", "./live.js", "./app.js", "./data/places.json", "./manifest.json"];
+// File: sw.js
+const CACHE = "iita-map-v3";
+const ASSETS = [
+  "./",
+  "./index.html",
+  "./styles.css",
+  "./config.js",
+  "./live.js",
+  "./app.js",
+  "./data/places.json",
+  "./manifest.json"
+];
 
 self.addEventListener("install", (e) => {
+  self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
 });
 
+self.addEventListener("activate", (e) => {
+  e.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
 self.addEventListener("fetch", (e) => {
-  e.respondWith(caches.match(e.request).then((res) => res || fetch(e.request)));
+  if (e.request.method !== "GET") return;
+  e.respondWith(
+    fetch(e.request)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        return res;
+      })
+      .catch(() => caches.match(e.request))
+  );
 });

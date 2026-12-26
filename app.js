@@ -73,7 +73,7 @@
 
   function formatWalkTime(distMeters) {
     if (distMeters < 15) return "Here (< 1 min)";
-    const mins = Math.ceil(distMeters / 80); // ~80 m/min walking pace
+    const mins = Math.ceil(distMeters / 80);
     if (mins < 60) return `~${mins} min walk`;
     const hrs = Math.floor(mins / 60);
     const rem = mins % 60;
@@ -149,23 +149,28 @@
 
   $("recenterBtn").addEventListener("click", () => map.setView(cfg.campusCenter, cfg.defaultZoom));
 
+  function updateMyMarker(pos) {
+    if (!myMarker) {
+      myMarker = L.circleMarker([pos.lat, pos.lng], {
+        radius: 8, color: "#fff", fillColor: "#2563EB", fillOpacity: 1, weight: 2
+      }).addTo(map);
+    } else {
+      myMarker.setLatLng([pos.lat, pos.lng]);
+    }
+  }
+
   function locateOnce(cb) {
-    if (!navigator.geolocation) return cb && cb({ lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] });
+    const fallback = userPos || { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
+    if (!navigator.geolocation) return cb && cb(fallback);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        if (!myMarker) {
-          myMarker = L.circleMarker([userPos.lat, userPos.lng], {
-            radius: 8, color: "#fff", fillColor: "#2563EB", fillOpacity: 1, weight: 2
-          }).addTo(map);
-        } else {
-          myMarker.setLatLng([userPos.lat, userPos.lng]);
-        }
-        if (cb) cb(userPos);
+        updateMyMarker(userPos);
         updateHud();
+        if (cb) cb(userPos);
       },
-      () => cb && cb({ lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] }),
-      { enableHighAccuracy: true, timeout: 8000 }
+      () => cb && cb(fallback),
+      { enableHighAccuracy: true, timeout: 6000 }
     );
   }
 
@@ -198,16 +203,28 @@
     return url.toString();
   }
 
+  function stopSharingSession() {
+    const codeToStop = myShareCode;
+    isSharing = false;
+    myShareCode = null;
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    if (codeToStop) {
+      LiveService.stopShare(codeToStop);
+    }
+    $("confirmShareBtn").textContent = "Start Sharing";
+    $("toggleLiveBtn").classList.remove("active");
+    $("liveBtnLabel").textContent = "Share Location";
+    $("shareResultBox").classList.add("hidden");
+    $("myShareCode").textContent = "--";
+    $("myShareLinkText").textContent = "";
+  }
+
   $("confirmShareBtn").addEventListener("click", () => {
     if (isSharing) {
-      isSharing = false;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      LiveService.stopShare(myShareCode);
-      myShareCode = null;
-      $("confirmShareBtn").textContent = "Start Sharing";
-      $("toggleLiveBtn").classList.remove("active");
-      $("liveBtnLabel").textContent = "Share Location";
-      $("shareResultBox").classList.add("hidden");
+      stopSharingSession();
       return;
     }
 
@@ -215,13 +232,29 @@
     const note = $("myNoteInput").value.trim();
     const minutes = parseInt($("expirySelect").value, 10);
 
+    myShareCode = LiveService.generateCode();
     isSharing = true;
     $("confirmShareBtn").textContent = "Stop Sharing";
     $("toggleLiveBtn").classList.add("active");
     $("liveBtnLabel").textContent = "Live ON";
+    $("myShareCode").textContent = myShareCode;
+    $("myShareLinkText").textContent = buildShareUrl(myShareCode);
+    $("shareResultBox").classList.remove("hidden");
+    LiveService.bindChatRoom(myShareCode);
 
-    const pushLoc = (pos) => {
-      myShareCode = LiveService.startOrUpdateShare({
+    const initialPos = userPos || { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
+    LiveService.startOrUpdateShare({
+      code: myShareCode,
+      name,
+      note,
+      lat: initialPos.lat,
+      lng: initialPos.lng,
+      minutes
+    });
+
+    locateOnce((pos) => {
+      if (!isSharing || !myShareCode) return;
+      LiveService.startOrUpdateShare({
         code: myShareCode,
         name,
         note,
@@ -229,18 +262,22 @@
         lng: pos.lng,
         minutes
       });
-      $("myShareCode").textContent = myShareCode;
-      $("myShareLinkText").textContent = buildShareUrl(myShareCode);
-      $("shareResultBox").classList.remove("hidden");
-      LiveService.bindChatRoom(myShareCode);
-    };
+    });
 
-    locateOnce((pos) => pushLoc(pos));
     if (navigator.geolocation) {
       watchId = navigator.geolocation.watchPosition(
         (p) => {
+          if (!isSharing || !myShareCode) return;
           userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
-          pushLoc(userPos);
+          updateMyMarker(userPos);
+          LiveService.startOrUpdateShare({
+            code: myShareCode,
+            name,
+            note,
+            lat: userPos.lat,
+            lng: userPos.lng,
+            minutes
+          });
           updateHud();
         },
         null,
