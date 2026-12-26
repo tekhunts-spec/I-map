@@ -10,6 +10,7 @@
 
   let places = [];
   let userPos = null;
+  let gpsReady = false;
   let deviceHeading = null;
   let target = null;
   let routeLine = null;
@@ -18,7 +19,8 @@
   let trackedMarker = null;
   let activeTrackedCode = null;
   let myShareCode = null;
-  let watchId = null;
+  let shareWatchId = null;
+  let guideWatchId = null;
   let isSharing = false;
 
   const $ = (id) => document.getElementById(id);
@@ -73,7 +75,7 @@
 
   function formatWalkTime(distMeters) {
     if (distMeters < 15) return "Here (< 1 min)";
-    const mins = Math.ceil(distMeters / 80);
+    const mins = Math.ceil(distMeters / 80); // ~80 m/min walking pace
     if (mins < 60) return `~${mins} min walk`;
     const hrs = Math.floor(mins / 60);
     const rem = mins % 60;
@@ -83,9 +85,44 @@
   function getStartPoint() {
     const typed = $("fromInput").value.trim().toLowerCase();
     const match = places.find((p) => p.name.toLowerCase() === typed);
-    if (match) return { lat: match.lat, lng: match.lng };
-    if (userPos) return userPos;
-    return { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
+    if (match) return { lat: match.lat, lng: match.lng, source: "landmark" };
+    if (userPos) return { lat: userPos.lat, lng: userPos.lng, source: "gps" };
+    return { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1], source: "fallback" };
+  }
+
+  function updateMyMarker(pos) {
+    if (!myMarker) {
+      myMarker = L.circleMarker([pos.lat, pos.lng], {
+        radius: 8,
+        color: "#fff",
+        fillColor: "#2563EB",
+        fillOpacity: 1,
+        weight: 2.5
+      }).addTo(map).bindPopup("You");
+    } else {
+      myMarker.setLatLng([pos.lat, pos.lng]);
+    }
+  }
+
+  function startGuidingWatch() {
+    if (!navigator.geolocation || guideWatchId !== null) return;
+    guideWatchId = navigator.geolocation.watchPosition(
+      (p) => {
+        userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+        gpsReady = true;
+        updateMyMarker(userPos);
+        updateHud();
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+    );
+  }
+
+  function stopGuidingWatch() {
+    if (guideWatchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(guideWatchId);
+      guideWatchId = null;
+    }
   }
 
   function setTarget(dest, autoFit = true) {
@@ -112,12 +149,21 @@
       map.fitBounds(routeLine.getBounds(), { padding: [50, 50] });
     }
     $("compassHud").classList.remove("hidden");
+    startGuidingWatch();
     updateHud();
   }
 
   function updateHud() {
     if (!target) return;
     const start = getStartPoint();
+
+    if (start.source === "fallback" && !gpsReady) {
+      $("hudDestName").textContent = target.name;
+      $("hudDistance").textContent = "Waiting for your GPS...";
+      $("hudBearing").textContent = "Allow location access";
+      return;
+    }
+
     const dist = distanceMeters(start, target);
     const brg = bearingDeg(start, target);
     const arrowAngle = deviceHeading !== null ? brg - deviceHeading : brg;
@@ -129,6 +175,9 @@
     $("hudBearing").textContent = `Bearing ${Math.round(brg)}°`;
     $("compassArrow").style.transform = `rotate(${arrowAngle}deg)`;
 
+    if (targetMarker) {
+      targetMarker.setLatLng([target.lat, target.lng]);
+    }
     if (routeLine) {
       routeLine.setLatLngs([[start.lat, start.lng], [target.lat, target.lng]]);
     }
@@ -142,22 +191,19 @@
 
   $("clearRouteBtn").addEventListener("click", () => {
     target = null;
+    stopGuidingWatch();
     if (routeLine) map.removeLayer(routeLine);
     if (targetMarker) map.removeLayer(targetMarker);
     $("compassHud").classList.add("hidden");
   });
 
-  $("recenterBtn").addEventListener("click", () => map.setView(cfg.campusCenter, cfg.defaultZoom));
-
-  function updateMyMarker(pos) {
-    if (!myMarker) {
-      myMarker = L.circleMarker([pos.lat, pos.lng], {
-        radius: 8, color: "#fff", fillColor: "#2563EB", fillOpacity: 1, weight: 2
-      }).addTo(map);
+  $("recenterBtn").addEventListener("click", () => {
+    if (userPos) {
+      map.setView([userPos.lat, userPos.lng], 17);
     } else {
-      myMarker.setLatLng([pos.lat, pos.lng]);
+      map.setView(cfg.campusCenter, cfg.defaultZoom);
     }
-  }
+  });
 
   function locateOnce(cb) {
     const fallback = userPos || { lat: cfg.campusCenter[0], lng: cfg.campusCenter[1] };
@@ -165,19 +211,20 @@
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         userPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        gpsReady = true;
         updateMyMarker(userPos);
         updateHud();
         if (cb) cb(userPos);
       },
       () => cb && cb(fallback),
-      { enableHighAccuracy: true, timeout: 6000 }
+      { enableHighAccuracy: true, timeout: 8000 }
     );
   }
 
   $("useGpsBtn").addEventListener("click", () => {
     locateOnce((pos) => {
       $("fromInput").value = "My GPS Location";
-      map.setView([pos.lat, pos.lng], 16);
+      map.setView([pos.lat, pos.lng], 17);
     });
   });
 
@@ -207,9 +254,9 @@
     const codeToStop = myShareCode;
     isSharing = false;
     myShareCode = null;
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId);
-      watchId = null;
+    if (shareWatchId !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(shareWatchId);
+      shareWatchId = null;
     }
     if (codeToStop) {
       LiveService.stopShare(codeToStop);
@@ -265,10 +312,11 @@
     });
 
     if (navigator.geolocation) {
-      watchId = navigator.geolocation.watchPosition(
+      shareWatchId = navigator.geolocation.watchPosition(
         (p) => {
           if (!isSharing || !myShareCode) return;
           userPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+          gpsReady = true;
           updateMyMarker(userPos);
           LiveService.startOrUpdateShare({
             code: myShareCode,
@@ -281,7 +329,7 @@
           updateHud();
         },
         null,
-        { enableHighAccuracy: true, maximumAge: 5000 }
+        { enableHighAccuracy: true, maximumAge: 2000 }
       );
     }
   });
@@ -296,6 +344,9 @@
   function subscribeToSharedPin(code) {
     activeTrackedCode = code.trim().toUpperCase();
     LiveService.bindChatRoom(activeTrackedCode);
+    startGuidingWatch();
+    locateOnce();
+
     LiveService.watchPinByCode(activeTrackedCode, (pin) => {
       if (trackedMarker) {
         map.removeLayer(trackedMarker);
@@ -314,8 +365,9 @@
         weight: 2.5
       }).addTo(map).bindPopup(`<b>${pin.name}</b><br>${pin.note || "Shared pin"}`);
 
-      setTarget({ name: `${pin.name} (Shared Pin)`, lat: pin.lat, lng: pin.lng }, false);
-      map.setView([pin.lat, pin.lng], 15);
+      const nextTarget = { name: `${pin.name} (Shared Pin)`, lat: pin.lat, lng: pin.lng };
+      const shouldFit = !target;
+      setTarget(nextTarget, shouldFit);
     });
   }
 
